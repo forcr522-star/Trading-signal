@@ -1,0 +1,601 @@
+===============================================================================
+ ATURAN LENGKAP STRATEGI "ZONA + STRUKTUR + HARMONIC" (LTF SCALPING)
+ Disusun dari analisis 102 screenshot sinyal (Telegram.zip, Apr-Nov 2026)
+ Versi rulebook: 1.0  -  Target: implementasi bot / Expert Advisor
+===============================================================================
+
+CARA MEMBACA FILE INI
+---------------------
+- Setiap aturan diberi tanda sumber:
+    [F] = Fakta yang terlihat langsung di screenshot sinyal.
+    [D] = Diturunkan dari angka di screenshot (statistik 41 setup terukur).
+    [A] = Asumsi/definisi teknis saya supaya bisa dikode. WAJIB dioptimasi
+          dan divalidasi lewat backtest. Analis aslinya menilai bagian ini
+          secara visual/diskresioner.
+- Semua jarak harga dinyatakan dalam kelipatan ATR supaya satu aturan bisa
+  dipakai di XAUUSD, forex, indeks, dan crypto.
+- "Bar tertutup" = bar index 1 (bar sebelumnya). Bar index 0 (yang sedang
+  berjalan) TIDAK BOLEH dipakai untuk sinyal apapun (lihat Bagian 2).
+- Contoh ditulis untuk arah BUY. Arah SELL = cerminan (tukar high<->low,
+  atas<->bawah, + <-> -).
+
+
+===============================================================================
+ BAGIAN 0. RINGKASAN STRATEGI DALAM 10 BARIS
+===============================================================================
+1. Timeframe rendah (M3/M5/M7, kadang M2-M30). [F]
+2. Cari ZONA BASE: konsolidasi kecil yang melahirkan impuls kuat. Digambar
+   dua kotak: kotak BODY (dalam) dan kotak WICK (luar). [F]
+3. Nilai zona: FRESH / FLIP = tempat entry. "NOT STRONG" (equal high/low,
+   range yang sering disentuh) = likuiditas = TARGET, bukan tempat entry. [F]
+4. Tunggu harga KOREKSI ke zona (akhir gelombang C/(v), titik D harmonic,
+   atau retest setelah break of structure). [F]
+5. Pasang 2 LIMIT ORDER berjenjang di zona. [F]
+6. SL di luar zona / ujung swing + buffer kecil. [F]
+7. TP1 = struktur terdekat, TP2 = zona/likuiditas seberang. [F]
+8. R:R median 2.2R (min 1.36R, maks 5.3R). [D]
+9. Kalau kena SL, boleh re-entry SEKALI di zona berikutnya. [F]
+10. Di TP2 sering langsung pasang setup arah sebaliknya (rencana 2 arah). [F]
+
+
+===============================================================================
+ BAGIAN 1. PARAMETER GLOBAL (NILAI DEFAULT)
+===============================================================================
+Nama parameter              Default   Sumber  Keterangan
+--------------------------  --------  ------  ---------------------------------
+TF_Entry                    M5        [F]     Juga dipakai: M3, M7 (paling sering)
+TF_Bias (opsional)          M30       [A]     Filter arah HTF, boleh dimatikan
+ATR_Period                  14        [A]     ATR pada TF_Entry, bar tertutup
+Fractal_Left                3         [A]     Bar kiri untuk swing
+Fractal_Right               3         [A]     Bar kanan (= delay konfirmasi)
+Base_MinBars                2         [A]
+Base_MaxBars                12        [A]
+Base_MaxRange_ATR           1.2       [A]     Tinggi base maks = 1.2 x ATR
+Impulse_MinMove_ATR         1.5       [A]     Jarak close impuls dari tepi base
+Impulse_MaxBars             4         [A]     Impuls harus terjadi <= 4 bar
+Impulse_MinBody_Ratio       0.6       [A]     Body/range bar impuls minimal
+Zone_MaxAge_Bars            300       [A]     Zona lebih tua dari ini diabaikan
+Require_Zone_SetupA         true      [A]     false = boleh entry di proyeksi C saja
+Zone_MaxTouches_Entry       1         [A]     0=fresh,1=tested; >=2 = weak
+EqualLevel_Tol_ATR          0.15      [A]     Toleransi equal high/low
+Ladder_E2_Ratio             0.32      [D]     E2 = E1 - 0.32*(E1-SL) (p25 0.30, p75 0.41)
+Ladder_Lot_Split            50/50     [A]     Pembagian lot E1/E2
+SL_Buffer_ATR               0.15      [A]     Buffer di luar zona/swing
+SL_Max_ATR                  4.0       [A]     SL lebih lebar -> setup dibatalkan
+SL_Min_ATR                  0.5       [A]     SL lebih sempit -> perlebar ke ini
+Min_RR_TP_Final             1.5       [D]     Diukur dari E1 ke TP akhir (min terlihat 1.36)
+TP1_Close_Percent           50        [A]     Tutup 50% di TP1
+Move_BE_After_TP1           true      [A]
+BE_Offset_ATR               0.05      [A]
+Pending_Expiry_Bars         36        [A]     36 bar M5 = 3 jam
+Cancel_If_TP1_Before_Fill   true      [A]     Harga ke TP1 dulu = setup basi
+Max_ReEntry_Per_Setup       1         [F]     "jika kena SL coba lagi di zona SL terdekat"
+Risk_Per_Trade_Percent      0.5       [A]     Total risk E1+E2 (bukan per order)
+Max_Daily_Loss_R            3.0       [A]
+Max_Open_Setups_Per_Symbol  1         [A]     Per arah
+Max_Spread_vs_SL            0.15      [A]     Spread <= 15% jarak SL
+Session_Filter              07-23     [A]     Jam server (UTC+7 di chart); sinyal
+                                              terlihat 06:00-23:59 UTC+7 [F]
+News_Filter_Minutes         15        [A]     Opsional, jangan pasang order baru
+                                              15 menit sebelum/sesudah news high
+
+
+===============================================================================
+ BAGIAN 2. ATURAN DATA & ANTI-REPAINT / ANTI-FUTURE-LEAK (WAJIB)
+===============================================================================
+R2.1  Semua perhitungan hanya pada bar TERTUTUP. Logika berjalan sekali per
+      bar baru (event "new bar"), bukan per tick. Per tick hanya untuk
+      manajemen order (fill, TP, SL, BE).
+R2.2  Swing high/low baru dianggap ADA setelah Fractal_Right bar di kanannya
+      tertutup. Bar konfirmasi = index swing + Fractal_Right. Semua aturan
+      yang memakai swing hanya boleh membacanya mulai bar konfirmasi itu.
+R2.3  Zona baru dibuat pada saat bar impuls TERTUTUP (bukan saat base
+      terbentuk). Waktu lahir zona = waktu close bar impuls.
+R2.4  Break / BOS hanya dihitung dengan CLOSE bar tertutup, bukan wick.
+R2.5  Pola harmonic: titik X, A, B, C harus swing yang sudah terkonfirmasi.
+      Titik D TIDAK menunggu konfirmasi; D adalah zona PRZ yang dihitung di
+      depan, dan entry memakai limit order di PRZ. (Di screenshot, analis
+      pernah merevisi D lebih dalam 16 menit kemudian - bot TIDAK boleh
+      merevisi order secara retro; kalau pola berubah, cancel & buat setup
+      baru dengan ID baru.)
+R2.6  Status zona (fresh/tested/weak/broken) diperbarui berurutan bar demi
+      bar. Tidak boleh memakai informasi bar setelah waktu evaluasi.
+R2.7  ATR yang dipakai untuk setup = ATR pada bar konfirmasi setup, lalu
+      DIBEKUKAN untuk setup itu (tidak berubah saat order menunggu).
+R2.8  Backtest: mode "Every tick based on real ticks" (MT5) agar fill limit
+      order & SL/TP dalam satu bar tidak dipalsukan. Jika SL dan TP sama-sama
+      tersentuh dalam satu bar tanpa data tick, anggap SL dulu (konservatif).
+
+
+===============================================================================
+ BAGIAN 3. DEFINISI DASAR
+===============================================================================
+D3.1  ATR = ATR(ATR_Period) pada TF_Entry, bar index 1.
+
+D3.2  SWING HIGH pada bar i: High[i] > High semua bar dalam
+      [i-Fractal_Left .. i+Fractal_Right] selain i.
+      SWING LOW cerminannya. Disimpan dengan (harga, index, waktu_konfirmasi).
+
+D3.3  STRUKTUR: urutan swing terkonfirmasi.
+      Uptrend   = swing high terakhir > swing high sebelumnya DAN
+                  swing low terakhir > swing low sebelumnya.
+      Downtrend = cerminannya.
+      Selain itu = range/transisi.
+
+D3.4  BOS BULLISH (Break of Structure): bar tertutup Close > swing high
+      terkonfirmasi terakhir. Di chart analis disebut "Confirmation",
+      "Confirm Bullish LTF", "Move Breakout", "Confirmation breakmove". [F]
+      BOS BEARISH: Close < swing low terkonfirmasi terakhir.
+
+D3.5  CHoCH: BOS yang berlawanan dengan struktur sebelumnya (mis. downtrend
+      lalu BOS bullish). Di chart: garis "Confirmation" setelah titik D
+      harmonic (foto 094), "Invalidation level Sellers ++" (foto 061). [F]
+
+D3.6  IMPULS BULLISH: rangkaian <= Impulse_MaxBars bar yang:
+      (a) close bar terakhir >= tepi atas base + Impulse_MinMove_ATR * ATR,
+      (b) minimal 1 bar dengan body/range >= Impulse_MinBody_Ratio, dan
+      (c) [untuk zona "validasi"] menghasilkan BOS bullish (D3.4).
+
+
+===============================================================================
+ BAGIAN 4. ZONA (INTI STRATEGI)
+===============================================================================
+Di chart, hampir semua zona digambar sebagai DUA KOTAK BERTUMPUK. [F]
+
+4.1 DETEKSI ZONA DEMAND (zona buy)  [A, mengikuti pola visual F]
+-----------------------------------------------------------------
+Z1. Cari BASE: Base_MinBars..Base_MaxBars bar berurutan dengan
+    (max High - min Low) <= Base_MaxRange_ATR * ATR.
+Z2. Tepat setelah base harus ada IMPULS BULLISH (D3.6).
+Z3. Gambar zona:
+      Kotak WICK (luar)  : atas = max(High base), bawah = min(Low base)
+      Kotak BODY (dalam) : atas = max(max(Open,Close) base),
+                           bawah = min(min(Open,Close) base)
+    Tepi PROXIMAL (dekat harga sekarang) = atas kotak WICK.
+    Tepi DISTAL   (jauh)                  = bawah kotak WICK.
+Z4. Jika impuls juga membuat BOS -> zona diberi tag VALIDATED
+    ("Transaksi Area Validasi"). Zona tanpa BOS tetap disimpan tapi
+    prioritasnya lebih rendah.
+Z5. Zona SUPPLY = cerminan (base lalu impuls bearish).
+
+4.2 STATUS ZONA
+---------------
+S1. FRESH   : belum pernah disentuh lagi sejak lahir. ("Fresh area",
+              "Validasi Support Fresh", "Fresh Sellers ++") [F]
+S2. TESTED  : disentuh 1x (wick masuk kotak WICK lalu close keluar lagi).
+S3. WEAK    : disentuh >= 2x  -> label analis "NOT STRONG". BUKAN tempat
+              entry. Dipakai sebagai TARGET/likuiditas. [F]
+S4. BROKEN  : ada close menembus tepi DISTAL. Zona demand yang broken
+              berubah menjadi kandidat FLIP SUPPLY (lihat 4.3).
+S5. EXPIRED : umur > Zone_MaxAge_Bars.
+S6. MITIGATED: sudah dipakai untuk entry yang menang/kalah -> tidak dipakai
+              lagi untuk setup arah yang sama.
+Entry hanya boleh di zona dengan status FRESH atau TESTED
+(Zone_MaxTouches_Entry = 1) atau FLIP (4.3).
+
+4.3 FLIP ZONE (RBS / SBR)  [F]
+------------------------------
+"Rbs potential Area" (Resistance Become Support), "SBR AREA" / "Sbr
+potential Area Fresh" (Support Become Resistance), "Validasi area SBR".
+F1. Zona supply (atau level swing high) yang ditembus CLOSE ke atas oleh
+    impuls -> menjadi FLIP DEMAND.
+F2. Flip demand dianggap FRESH pada saat terbentuk (hitungan sentuhan
+    direset ke 0).
+F3. Flip zone punya prioritas TERTINGGI untuk Setup B (retest).
+
+4.4 LEVEL LIKUIDITAS ("NOT STRONG")  [F]
+----------------------------------------
+L1. EQUAL HIGHS: >= 2 swing high terkonfirmasi yang selisihnya <=
+    EqualLevel_Tol_ATR * ATR. Level = harga tertinggi di antaranya.
+    Label analis: "Not Strong Resistance", "Resistence not Strong",
+    "Line Top Horizontal line".
+L2. EQUAL LOWS: cerminannya. Label: "Not Strong Support", "Not Strong
+    SUPPORT Area".
+L3. RANGE / KONSOLIDASI: >= 20 bar di dalam satu kotak dengan >= 3
+    sentuhan di sisi atas dan >= 3 di sisi bawah. Kedua sisi = WEAK.
+    Label: "Consolidation Area", "Consolidation area Not Strong Support data".
+L4. Fungsi level likuiditas:
+    - Sebagai TP: harga diharapkan MENEMBUS level ini. TP ditaruh di
+      LUAR level (lihat 9.3). Contoh foto 030: TP2 4148 di atas
+      "Not Strong Resistance" 4131. [F]
+    - Sebagai pemicu Setup D (sweep) dan Setup B (breakout range).
+    - TIDAK PERNAH dipakai sebagai tempat limit entry.
+
+4.5 ZONA DOMINAN (opsional)
+---------------------------
+"Biggest Zone AREA", "Resistence key Level", "Strong Resistance
+Validation": zona dari TF_Bias atau zona dengan impuls terbesar dalam 300
+bar. Dipakai sebagai (a) TP besar, (b) level invalidasi bias. [F]
+
+
+===============================================================================
+ BAGIAN 5. FILTER KONTEKS (SEBELUM MENCARI SETUP)
+===============================================================================
+K1. Spread saat ini <= Max_Spread_vs_SL * jarak SL rencana.  [A]
+K2. Di dalam Session_Filter.  [A]
+K3. Tidak ada setup lain terbuka/pending di simbol & arah yang sama.  [A]
+K4. Daily loss belum mencapai Max_Daily_Loss_R.  [A]
+K5. (Opsional) Bias HTF: buy hanya jika struktur TF_Bias bukan downtrend
+    yang baru saja BOS bearish, dan sebaliknya.  [A]
+    Catatan: analis TIDAK menunjukkan filter HTF eksplisit; ia membeli
+    di downtrend juga (foto 002, 074). Uji dengan filter ON dan OFF.
+K6. Level invalidasi bias (foto 071): "Gold masih bisa turun selama di
+    bawah 3920; jika 3920 tersentuh, bullish dominan." [F]
+    Implementasi: setiap setup menyimpan INVALIDATION_LEVEL = tepi distal
+    zona supply terdekat di atas (untuk bias sell). Bila Close melewati
+    level itu -> semua setup sell pending dibatalkan & bias dibalik.
+
+
+===============================================================================
+ BAGIAN 6. SETUP A - KOREKSI SELESAI DI ZONA (ABC / gelombang 5)
+           (setup paling sering: foto 001, 006, 010, 011, 044, 047, 092,
+            094, 101, 102)  [F]
+===============================================================================
+Logika: setelah impuls, harga koreksi 3 gelombang (A-B-C). Entry di
+perkiraan akhir C yang jatuh di zona demand fresh/flip.
+
+KONDISI BUY (semua harus benar):
+A1. IMPULS NAIK terkonfirmasi: swing low L0 -> swing high H1 dengan
+    (H1 - L0) >= 3.0 * ATR  [A]  dan H1 adalah BOS bullish.
+A2. GELOMBANG A: swing low L1 terkonfirmasi setelah H1, L1 > L0.
+A3. GELOMBANG B: swing high H2 terkonfirmasi setelah L1, dengan
+      H2 < H1  dan  (H2 - L1) / (H1 - L1) antara 0.382 dan 0.886.  [A]
+    (Di chart, B sering adalah retest zona dari sisi lain - foto 006.) [F]
+A4. PROYEKSI C (dihitung saat H2 terkonfirmasi, tidak berubah lagi):
+      C_100 = H2 - 1.000 * (H1 - L1)
+      C_127 = H2 - 1.272 * (H1 - L1)
+      Rentang target C = [C_127 .. C_100]   [A]
+A5. ZONA KONFLUENS: ada zona demand berstatus FRESH/TESTED/FLIP yang
+    kotak WICK-nya beririsan dengan rentang target C, dan berada di atas L0.
+    Parameter Require_Zone_SetupA (default true [A]):
+      true  -> tanpa zona = TIDAK ADA TRADE.
+      false -> boleh entry murni di proyeksi C_100 (seperti foto 006,
+               lihat Bagian 19). Uji kedua mode.
+A6. Diskon: zona berada di retracement 0.5 - 0.886 dari impuls (L0..H1). [A]
+A7. Harga saat ini masih DI ATAS tepi proximal zona (order belum terlewati).
+
+ENTRY:
+    E1 = max(tepi proximal zona, C_100)  -> yang lebih dekat ke harga
+    SL = min(tepi distal zona, C_127) - SL_Buffer_ATR * ATR
+    E2 = E1 - Ladder_E2_Ratio * (E1 - SL)
+    (Cek SL_Min/SL_Max, Bagian 9.)
+TP:
+    TP1 = H2 (puncak gelombang B)                                   [F]
+    TP2 = H1, atau zona supply / level likuiditas pertama di atas H1
+          (aturan penempatan 9.3)                                    [F]
+VARIAN 5-GELOMBANG (opsional) [F foto 011, 044, 102]:
+    Koreksi berbentuk (i)-(v). Pakai aturan yang sama dengan menganggap
+    swing (iii)->(iv) sebagai A->B (L1=(iii), H2=(iv)); target (v) =
+    rentang C pada A4. Jangan coba menghitung Elliott penuh di bot.
+
+
+===============================================================================
+ BAGIAN 7. SETUP B - BREAK OF STRUCTURE LALU PULLBACK / RETEST FLIP
+           (foto 004, 012, 013, 016, 022, 052, 061, 076, 085)  [F]
+===============================================================================
+Logika: level penting ditembus (BOS/breakout range/flag), entry saat
+harga kembali menguji level/zona yang ditembus.
+
+KONDISI BUY:
+B1. Terjadi BOS bullish (D3.4) ATAU close menembus batas atas RANGE (L3)
+    ATAU close menembus garis atas bull-flag.  Level yang ditembus = LVL.
+B2. Kaki yang menembus berasal dari zona demand (zona "decisional") ->
+    simpan sebagai ZD. Jika tidak ada zona, pakai LVL sebagai flip line.
+B3. Setelah break, harga membentuk swing high baru H_new (terkonfirmasi).
+B4. Harga belum close kembali di bawah LVL - 0.5*ATR (break gagal =
+    batalkan).  [A]
+
+ENTRY (pilih satu, prioritas atas ke bawah):
+    (i)  Flip zone di sekitar LVL ada (4.3):
+         E1 = tepi proximal flip zone; SL = tepi distal - buffer.
+    (ii) Hanya garis LVL:
+         E1 = LVL + 0.10*ATR; SL = swing low terakhir sebelum break
+         (atau LVL - 1.0*ATR, pilih yang lebih dekat tapi >= SL_Min). [A]
+    (iii) Zona decisional ZD (lebih dalam): E1 = proximal ZD,
+         SL = distal ZD - buffer.
+    E2 = E1 - Ladder_E2_Ratio * (E1 - SL)
+TP:
+    TP1 = H_new
+    TP2 = zona supply / likuiditas berikutnya di atas (9.3)
+CATATAN dari foto:
+  - Foto 016/052: range "Not Strong" ditembus ke bawah setelah fake
+    break ke atas (B) -> sell retest, SL di atas (B). [F]
+  - Foto 076: drop impulsif -> bear flag -> breakdown -> sell pullback. [F]
+
+
+===============================================================================
+ BAGIAN 8. SETUP C - HARMONIC XABCD DI ZONA
+           (foto 025, 050, 058, 078, 080, 091, 094, 096)  [F]
+===============================================================================
+Analis memakai tool XABCD TradingView. Rasio yang terbaca di foto:
+  0.573 / 0.885 / 1.634 ; 0.578 / 1.155 / 1.311 / 2.087 ;
+  0.381 / 1.328 / 3.427 / 1.61  -> rentang lebar (Gartley/Bat/Crab/Butterfly).
+
+KONDISI BULLISH (X=low, A=high, B=low, C=high, D=low):
+H1. X, A, B, C swing terkonfirmasi, berurutan & bergantian.
+H2. AB/XA (retrace B) dalam [0.382 .. 0.886].              [A]
+H3. BC/AB (retrace C) dalam [0.382 .. 1.130].              [A]
+H4. Pilih pola pertama yang lolos tabel berikut [A, standar harmonic]:
+      Pola       AB/XA          D sebagai retrace XA   BC ext (CD/BC)
+      ---------  -------------  ---------------------  --------------
+      Gartley    0.568-0.668    0.786                  1.27-1.618
+      Bat        0.382-0.500    0.886                  1.618-2.618
+      Butterfly  0.736-0.836    1.27-1.414             1.618-2.24
+      Crab       0.382-0.618    1.618                  2.24-3.618
+H5. PRZ = irisan antara [D_XA +/- 0.03 XA] dan rentang BC-extension.
+    Jika tidak beririsan -> pola tidak valid.
+H6. KONFLUENS ZONA (direkomendasikan, default ON): PRZ beririsan dengan
+    zona demand FRESH/TESTED/FLIP atau level equal-lows yang akan disapu.
+    Di foto 094 D menyapu SEDIKIT di bawah zona demand lalu reclaim. [F]
+
+ENTRY:
+    E1 = tepi atas PRZ
+    SL = tepi bawah PRZ (atau X untuk Gartley/Bat, mana yang lebih jauh
+         tapi <= SL_Max) - SL_Buffer_ATR*ATR
+    E2 = E1 - Ladder_E2_Ratio * (E1 - SL)
+TP:
+    TP1 = 0.382 x (A - D_entry) di atas entry, atau zona di level B
+          (pilih yang lebih dekat)                                 [F: TP sering = zona B]
+    TP2 = 0.618 x (A - D) atau level C                             [A]
+OPSI KONFIRMASI (foto 094): setelah D tersentuh, tunggu CHoCH bullish
+    ("Confirmation"), lalu entry di pullback (b) = gunakan aturan Setup B
+    dengan LVL = high minor yang ditembus. Lebih aman, R:R tetap ~3R. [F]
+
+
+===============================================================================
+ BAGIAN 9. MANAJEMEN ORDER (BERLAKU UNTUK SEMUA SETUP)
+===============================================================================
+9.1 VALIDASI SEBELUM PASANG ORDER
+    V1. Jarak SL = |E1 - SL|. Jika < SL_Min_ATR*ATR -> SL digeser sampai
+        SL_Min. Jika > SL_Max_ATR*ATR -> setup DIBATALKAN.
+    V2. RR = |TP_final - E1| / |E1 - SL|. Jika < Min_RR_TP_Final -> batal.
+        (Statistik foto: median 2.22R, mean 2.47R, min 1.36R.) [D]
+    V3. Harga sekarang belum melewati E1 (order masih limit yang sah).
+    V4. Filter konteks Bagian 5 lolos.
+
+9.2 PEMASANGAN (2 LIMIT ORDER)  [F]
+    - Order #1: BUY LIMIT di E1.  Order #2: BUY LIMIT di E2.
+    - SL SAMA untuk kedua order. TP dipasang per order:
+        Order #1 -> TP1 (dan sisa pindah ke TP2 setelah partial, lihat 9.4)
+        Order #2 -> TP2
+      [A] Alternatif yang lebih sederhana: kedua order TP2, partial 50%
+      di TP1. Uji keduanya.
+    - Lot: total risiko = Risk_Per_Trade_Percent dari equity, dihitung
+      dari rata-rata tertimbang entry jika KEDUA order terisi:
+        Eavg   = (lot1*E1 + lot2*E2)/(lot1+lot2)
+        lotTot = RiskMoney / (|Eavg - SL| * NilaiPerPoinPerLot)
+        lot1 = lotTot*0.5 ; lot2 = lotTot*0.5  (dibulatkan ke lot step)
+      Konsekuensi: kalau hanya E1 terisi, risiko < RiskMoney (aman).
+
+9.3 PENEMPATAN TP TERHADAP ZONA/LIKUIDITAS  [F]
+    - Target = zona supply FRESH        -> TP = tepi proximal zona - 0.10*ATR
+      (jual sebelum zona; zona itu calon entry arah balik)
+    - Target = level likuiditas / WEAK  -> TP = level + 0.20*ATR
+      (harga diharapkan menembus level "Not Strong")
+    - Target = swing biasa              -> TP = swing - 0.05*ATR
+
+9.4 SETELAH ENTRY  [A kecuali disebut]
+    M1. TP1 tersentuh -> tutup TP1_Close_Percent posisi yang terbuka,
+        geser SL semua sisa posisi ke Eavg + BE_Offset_ATR*ATR.
+    M2. Jika order #2 belum terisi saat TP1 tersentuh -> cancel order #2.
+    M3. Tidak ada trailing default. (Opsional untuk diuji: trailing di
+        bawah swing low terkonfirmasi terbaru.)
+    M4. Exit waktu (opsional): tutup bila posisi > 4x Pending_Expiry_Bars
+        tanpa menyentuh TP1.
+
+9.5 PEMBATALAN PENDING ORDER
+    C1. Kadaluarsa: Pending_Expiry_Bars bar sejak dipasang.
+    C2. Harga menyentuh TP1 sebelum E1 terisi (setup basi).
+    C3. Close bar menembus SL sebelum order terisi (zona jebol).
+    C4. Level invalidasi bias (K6) tertembus.
+    C5. Muncul BOS berlawanan arah sebelum fill.
+
+
+===============================================================================
+ BAGIAN 10. RE-ENTRY & SETUP CADANGAN  [F]
+===============================================================================
+Teks analis (foto 051): "Ada 2 zona di atas zona stoploss, tapi peluang
+kecil ke sana. Jika terkena SL, maka coba lagi (TRY) di atas zona SL
+terdekatnya."  Juga "Buy Zone LAST Area" (foto 075) & "Zonea area BUY 1"
+dua tingkat (foto 066/069).
+
+RE1. Saat pasang setup, simpan ZONA CADANGAN = zona valid berikutnya
+     searah, di luar SL (untuk buy: zona demand di bawah SL).
+RE2. Jika setup kena SL dan zona cadangan ada, masih FRESH, dan jaraknya
+     dari SL lama <= 3*ATR -> pasang setup baru di zona cadangan dengan
+     aturan Bagian 9 (RR dihitung ulang, TP tetap target semula).
+RE3. Maksimal Max_ReEntry_Per_Setup (=1) kali. Setelah itu arah tersebut
+     dikunci sampai muncul BOS baru searah.
+RE4. Re-entry ikut dihitung dalam Max_Daily_Loss_R.
+
+
+===============================================================================
+ BAGIAN 11. SETUP D - LIQUIDITY SWEEP / FAKEOUT
+           (foto 016, 051 "Manipulation", 065 "Fakeout")  [F]
+===============================================================================
+KONDISI BUY:
+D1. Ada level EQUAL LOWS / sisi bawah range (Bagian 4.4).
+D2. Satu bar (atau <= 3 bar) dengan Low < level, lalu ada bar tertutup
+    dengan Close > level  -> SWEEP terjadi. Simpan SweepLow = low terendah.
+D3. Setelah sweep, harus ada BOS bullish minor (close di atas swing high
+    terkonfirmasi terakhir) dalam <= 20 bar.  [A]
+ENTRY:
+    E1 = level yang disapu + 0.10*ATR (retest dari atas)
+         atau zona demand baru yang terbentuk dari kaki BOS (pilih yang
+         lebih dekat ke harga)
+    SL = SweepLow - SL_Buffer_ATR*ATR
+    E2 = E1 - Ladder_E2_Ratio*(E1 - SL)
+TP:
+    TP1 = swing high hasil BOS
+    TP2 = zona supply asal drop ("Sellers ++") atau likuiditas seberang
+    Contoh foto 065 (HYPE): buy 84.19/83.74, SL 82.60, TP 86.54 -> +4.09%. [F]
+
+
+===============================================================================
+ BAGIAN 12. SETUP E - RENCANA DUA ARAH (FLIP DI TARGET)
+           (foto 018, 031/036, 035, 047, 053, 078/082, 079)  [F]
+===============================================================================
+E1. Berlaku hanya jika TP2 setup pertama = zona FRESH (bukan level weak).
+E2. Saat TP2 tersentuh (atau saat setup pertama dipasang, sebagai pending
+    terpisah), buat setup arah berlawanan di zona tersebut:
+       SELL: E1 = tepi proximal zona supply, SL = tepi distal + buffer,
+       TP = level entry setup pertama / zona demand asal.
+E3. Setup E wajib lolos Bagian 9.1 seperti setup lain.
+E4. Contoh foto 031 (JP225): sell 60829 -> TP 59969 tersentuh -> di harga
+    yang sama langsung buy, SL 59494, TP 61443. Keduanya profit. [F]
+
+
+===============================================================================
+ BAGIAN 13. PRIORITAS JIKA BEBERAPA SETUP MUNCUL BERSAMAAN  [A]
+===============================================================================
+1. Setup dengan konfluens terbanyak menang. Skor:
+     +2 zona FRESH validated (BOS) | +1 zona TESTED | +2 FLIP zone
+     +2 harmonic PRZ beririsan zona | +1 target = level likuiditas
+     +1 searah bias HTF (jika filter aktif) | +1 RR >= 2.5
+2. Skor sama -> pilih SL terkecil (dalam ATR).
+3. Hanya 1 setup aktif per simbol per arah (K3).
+4. Setup berlawanan arah boleh pending bersamaan HANYA dalam konteks
+   Setup E (zona TP = zona entry lawan).
+
+
+===============================================================================
+ BAGIAN 14. MANAJEMEN RISIKO  [A]
+===============================================================================
+RM1. Risiko per setup = Risk_Per_Trade_Percent (default 0.5%) equity,
+     sudah termasuk E1+E2.
+RM2. Stop trading harian bila rugi harian >= Max_Daily_Loss_R (3R).
+RM3. Maks 3 setup baru per simbol per hari.
+RM4. Hindari pasang order baru saat spread melebar (K1) atau dekat news
+     high-impact (opsional). Catatan: analis pernah sengaja buy setelah
+     crash karena news (foto 089, GBPJPY) - itu diskresioner, jangan
+     diotomatisasi di versi awal.
+RM5. Korelasi: jangan buka arah sama di >2 pair JPY sekaligus.
+
+
+===============================================================================
+ BAGIAN 15. DEFAULT PER INSTRUMEN (titik awal optimasi)
+===============================================================================
+Instrumen  TF     Contoh SL di foto        Catatan
+---------  -----  -----------------------  ---------------------------------
+XAUUSD     M3/M5  5 - 14 USD               Paling sering. Setup A, C dominan
+XAGUSD     M5     ~0.49 USD
+USDJPY     M5/M7  10 - 27 pips             Setup A, B
+GBPJPY     M2-M15 12 - 24 pips             Setup B, C, trendline
+GBPUSD     M5-M15 13 - 19 pips
+EURJPY     M7     ~17 pips
+NZDJPY     M5/M7  17 - 32 pips             Setup C
+AUDNZD     M5/M7  ~10 pips
+AUDUSD     M5     ~6 pips
+EURUSD     M5     ~6.5 pips
+GBPNZD     M5/M7  ~31 pips
+US100      M2-M7  100 - 175 poin
+JP225      M5/M7  270 - 350 poin
+USOIL      M15    ~1.2 USD
+BTCUSDT    M5     390 - 720 USD
+SOLUSDT    M7-M30 1.0 - 1.4 USD
+Ukuran SL di atas hanya untuk sanity-check; bot memakai aturan ATR.
+
+
+===============================================================================
+ BAGIAN 16. PSEUDOCODE LOOP UTAMA
+===============================================================================
+OnTick():
+    ManageOpenPositions()          // TP1 partial, BE, cancel E2 (9.4)
+    ManagePendingOrders()          // C1-C5 (9.5)
+    if not IsNewBar(TF_Entry): return
+
+    atr = ATR(1)
+    UpdateSwings()                 // hanya swing yang baru terkonfirmasi
+    UpdateStructureAndBOS()        // pakai Close[1]
+    UpdateZones()                  // lahir di bar impuls tertutup; update
+                                   // touches/broken/flip/expired
+    UpdateLiquidityLevels()        // equal highs/lows, range
+    UpdateBiasInvalidation()       // K6
+
+    if not ContextOK(): return     // K1-K5
+
+    candidates = []
+    candidates += FindSetupA()     // Bagian 6
+    candidates += FindSetupB()     // Bagian 7
+    candidates += FindSetupC()     // Bagian 8
+    candidates += FindSetupD()     // Bagian 11
+    candidates += FindSetupE()     // Bagian 12
+
+    for c in candidates:
+        c.E2 = c.E1 - Ladder_E2_Ratio * (c.E1 - c.SL)
+        ApplySLLimits(c)           // V1
+        if RR(c) < Min_RR_TP_Final: discard
+        c.score = Score(c)         // Bagian 13
+        c.backupZone = FindBackupZone(c)   // Bagian 10
+
+    best = HighestScore(candidates)
+    if best and NoActiveSetup(best.symbol, best.dir):
+        PlaceTwoLimitOrders(best)  // 9.2
+        Log(best)
+
+OnTradeTransaction():
+    if position closed by SL and setup.reentries < Max_ReEntry_Per_Setup:
+        TryReEntry(setup)          // Bagian 10
+
+
+===============================================================================
+ BAGIAN 17. LOG YANG WAJIB DICATAT (untuk evaluasi)
+===============================================================================
+Per setup: ID, simbol, TF, jenis setup (A/B/C/D/E), arah, waktu deteksi,
+ATR beku, zona (atas/bawah wick & body, status, jumlah sentuhan, validated?),
+E1, E2, SL, TP1, TP2, RR, skor, apakah E1/E2 terisi, hasil (R), MFE, MAE,
+alasan cancel/exit, nomor re-entry.
+Tujuan: membandingkan performa per jenis setup & per instrumen, lalu
+mematikan yang negatif.
+
+
+===============================================================================
+ BAGIAN 18. URUTAN PENGEMBANGAN & BACKTEST YANG DISARANKAN
+===============================================================================
+1. Implementasi Swing + BOS + Zona (Bagian 3-4). Gambar di chart, cocokkan
+   secara visual dengan beberapa screenshot (mis. foto 006, 030, 047).
+2. Aktifkan Setup A saja di XAUUSD M5. Backtest >= 1 tahun real ticks.
+3. Tambah Setup B. Bandingkan hasil per setup dari log.
+4. Tambah Setup D, lalu C (harmonic paling sulit & paling banyak
+   parameter -> risiko overfitting terbesar).
+5. Setup E & re-entry terakhir.
+6. Optimasi hanya sedikit parameter sekaligus (ATR multiplier zona,
+   Ladder ratio, Min RR, Expiry). Validasi walk-forward / out-of-sample.
+7. Baru pindah ke instrumen lain.
+
+
+===============================================================================
+ BAGIAN 19. CONTOH PENERAPAN ATURAN PADA SATU SINYAL ASLI (foto 006, XAUUSD M3)
+===============================================================================
+- Impuls naik (i)-(v) dari ~3693 ke ~3745 -> A1 terpenuhi.
+- "Transaksi area Validation" = base di sekitar (iii)/(iv) 3722-3728,
+  impulsnya membuat BOS -> zona VALIDATED (Z4). Kemudian ditembus ke bawah
+  -> zona menjadi FLIP SUPPLY untuk sementara ((B) retest dari bawah).
+- Koreksi: awal ~3738 -> (A) ~3711 (panjang ~27) -> (B) ~3727.
+- Proyeksi C_100 = 3727 - 27 = ~3700. Entry analis E1 3699.174 (= C_100),
+  E2 3696.732, SL 3689.846 (ladder ratio = 2.44/9.33 = 0.26),
+  TP 3726.129 (= level (B) / tepi bawah zona flip -> aturan 9.3).
+  RR = 26.96 / 9.33 = 2.9R. Lolos Bagian 9.1.
+- Catatan: di foto ini TIDAK digambar zona demand di titik C; entry murni
+  dari proyeksi gelombang -> contoh mode Require_Zone_SetupA = false.
+
+
+===============================================================================
+ BAGIAN 20. KETERBATASAN YANG HARUS DIPAHAMI
+===============================================================================
+1. Winrate & profit di screenshot TIDAK bisa dijadikan ekspektasi: channel
+   cenderung memposting hasil yang profit. Loss yang terlihat hanya 3
+   (foto 053 US100, 079 XAGUSD, 084 XAU entry pertama).
+2. Elliott wave & pemilihan pola harmonic oleh analis bersifat visual.
+   Aturan di file ini adalah PENYEDERHANAAN yang bisa dikode; hasilnya
+   tidak akan 100% sama dengan sinyal asli.
+3. Parameter bertanda [A] adalah tebakan awal yang masuk akal, bukan
+   hasil optimasi. Wajib di-backtest.
+4. Di beberapa chart ada indikator buatan analis: "Japsku [Execution] V3
+   Penguat Scalper", "Japsku [Algorithm] V3 Penguat Scalper", MA Ribbon,
+   SMA. Logikanya tidak terlihat dari gambar, sehingga TIDAK termasuk di
+   rulebook ini.
+5. Penilaian "zona mana yang paling penting" oleh analis memakai konteks
+   multi-timeframe yang tidak selalu terlihat di screenshot.
+
+=============================== AKHIR DOKUMEN ===============================
